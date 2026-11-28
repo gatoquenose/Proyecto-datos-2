@@ -1,8 +1,10 @@
 #include "tecflix/telemetry/TelemetrySetup.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <string>
 
 #include "opentelemetry/context/propagation/global_propagator.h"
 #include "opentelemetry/exporters/otlp/otlp_http_exporter_factory.h"
@@ -63,8 +65,14 @@ TelemetrySetup::TelemetrySetup(const TelemetryConfig& config)
         return;  // desactivada: los proveedores globales siguen siendo los que no hacen nada
     }
 
-    const auto resource = opentelemetry::sdk::resource::Resource::Create(
-        {{"service.name", config.serviceName}, {"service.version", config.serviceVersion}});
+    // Con dos nodos corriendo el mismo servicio, SERVICE_INSTANCE_ID (por ejemplo "nodo-a") evita que
+    // sus métricas se mezclen: el Collector lo convierte en la etiqueta service_instance_id.
+    opentelemetry::sdk::resource::ResourceAttributes attributes{
+        {"service.name", config.serviceName}, {"service.version", config.serviceVersion}};
+    if (const char* instanceId = std::getenv("SERVICE_INSTANCE_ID"); instanceId != nullptr && *instanceId != '\0') {
+        attributes.SetAttribute("service.instance.id", std::string{instanceId});
+    }
+    const auto resource = opentelemetry::sdk::resource::Resource::Create(attributes);
     providers_ = std::make_unique<Providers>();
 
     // --- Trazas ---

@@ -1,0 +1,127 @@
+# V2.0: un "nodo" completo (Users, Metadata, Streaming, MongoDB y el balanceador nginx).
+# Se levanta una vez por máquina, cada una con su archivo de variables:
+#   docker compose -p nodo-a --env-file deploy/nodo-a.env -f docker-compose.nodo.yml up -d --build
+#   docker compose -p nodo-b --env-file deploy/nodo-b.env -f docker-compose.nodo.yml up -d --build
+# El nodo A además puede levantar la observabilidad con:  --profile observabilidad
+# Pruebas en una sola computadora: los dos nodos usan puertos distintos y se hablan por host.docker.internal.
+# Detalle en deploy/README.md.
+
+# host.docker.internal también en Linux (en Docker Desktop ya existe).
+x-hosts: &hosts
+  extra_hosts: ["host.docker.internal:host-gateway"]
+
+x-service: &service
+  <<: *hosts
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  users-api:
+    <<: *service
+    build: { context: ., target: users-api }
+    environment:
+      USERS_DATA_DIR: /data/users
+      SERVICE_INSTANCE_ID: ${NODE_NAME}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT}
+    volumes: ["users-data:/data/users"]
+    ports: ["${USERS_INSTANCE_PORT}:8081"]
+
+  metadata-api:
+    <<: *service
+    build: { context: ., target: metadata-api }
+    environment:
+      SERVICE_INSTANCE_ID: ${NODE_NAME}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT}
+      MONGO_URI: ${MONGO_URI}
+      # Las llamadas entre servicios pasan por el balanceador del nodo, no por una instancia fija.
+      USERS_API_HOST: nginx
+      USERS_API_PORT: "8081"
+      STREAMING_API_HOST: nginx
+      STREAMING_API_PORT: "8083"
+    ports: ["${METADATA_INSTANCE_PORT}:8082"]
+
+  streaming-api:
+    <<: *service
+    build: { context: ., target: streaming-api }
+    environment:
+      SERVICE_INSTANCE_ID: ${NODE_NAME}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT}
+      USERS_API_HOST: nginx
+      USERS_API_PORT: "8081"
+      METADATA_API_HOST: nginx
+      METADATA_API_PORT: "8082"
+      STREAMING_BIND_HOST: 0.0.0.0
+      STREAMING_DATA_DIR: /data/streaming
+      FRONTEND_ORIGIN: http://localhost:5173
+    volumes: ["streaming-data:/data/streaming"]
+    ports: ["${STREAMING_INSTANCE_PORT}:8083"]
+
+  # Réplica de MongoDB: un miembro por nodo. Se inicializa una vez con scripts/mongo-rs-init.ps1.
+  mongo:
+    <<: *hosts
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes: ["mongo-data:/data/db"]
+    ports: ["${MONGO_PORT}:27017"]
+
+  # Árbitro de la réplica (tercer voto, sin datos). Con él, la réplica sigue escribiendo si cae un nodo de datos.
+  # En la defensa conviene correrlo en una tercera máquina; en pruebas locales va junto al nodo A (perfil "arbitro").
+  mongo-arbiter:
+    <<: *hosts
+    profiles: ["arbitro"]
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports: ["27019:27017"]
+
+  # Balanceador del nodo. Los servicios internos lo usan para hablar con "el otro servicio".
+  nginx:
+    <<: *hosts
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [users-api, metadata-api, streaming-api]
+    environment:
+      PEER_HOST: ${PEER_HOST}
+      PEER_USERS_PORT: ${PEER_USERS_PORT}
+      PEER_METADATA_PORT: ${PEER_METADATA_PORT}
+      PEER_STREAMING_PORT: ${PEER_STREAMING_PORT}
+    volumes:
+      - ./deploy/nginx/${NGINX_TEMPLATE}:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "${LB_USERS_PORT}:8081"
+      - "${LB_METADATA_PORT}:8082"
+      - "${LB_STREAMING_PORT}:8083"
+
+  # --- Observabilidad (solo en el nodo A; los dos nodos le mandan sus datos) ---
+  otel-collector:
+    profiles: ["observabilidad"]
+    image: otel/opentelemetry-collector-contrib:0.109.0
+    volumes: ["./observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro"]
+    depends_on: [aspire-dashboard]
+    ports: ["4318:4318"]
+
+  aspire-dashboard:
+    profiles: ["observabilidad"]
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.0
+    environment:
+      DASHBOARD__FRONTEND__AUTHMODE: Unsecured
+      DASHBOARD__OTLP__AUTHMODE: Unsecured
+    ports: ["18888:18888"]
+
+  prometheus:
+    profiles: ["observabilidad"]
+    image: prom/prometheus:v2.54.1
+    volumes: ["./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+  grafana:
+    profiles: ["observabilidad"]
+    image: grafana/grafana:11.2.0
+    ports: ["3000:3000"]
+    volumes: ["./observability/grafana:/etc/grafana/provisioning:ro"]
+
+volumes:
+  mongo-data:
+  users-data:
+  streaming-data:
