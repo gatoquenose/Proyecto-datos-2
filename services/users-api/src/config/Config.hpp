@@ -23,6 +23,8 @@ struct Config {
     std::string serviceName;
     std::string otlpEndpoint;  // vacío = telemetría desactivada
     std::chrono::milliseconds metricExportInterval;
+    std::string peerHost;  // otro nodo (réplica); vacío = sin replicación
+    std::uint16_t peerPort = 0;
 
     // Lanza std::invalid_argument si falta JWT_SECRET o SERVICE_TOKEN, o algún valor es inválido.
     static Config fromEnvironment(const IEnvironment& environment);

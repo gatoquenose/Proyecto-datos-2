@@ -19,6 +19,7 @@ public:
     void update(const Reservation& reservation) override;
     [[nodiscard]] std::optional<Reservation> find(std::string_view id) const override;
     [[nodiscard]] std::vector<Reservation> findActiveExpiredBy(std::int64_t now) const override;
+    void forEach(const std::function<void(const Reservation&)>& visit) const override;
 
 private:
     [[nodiscard]] Reservation readAt(std::uint64_t offset) const;

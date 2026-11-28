@@ -60,6 +60,13 @@ add_library(users_core STATIC
     src/storage/FileUserRepository.cpp
     src/storage/FixedRecordFile.cpp
     src/storage/LockedUserRepository.cpp
+    src/replication/HttpReplicaClient.cpp
+    src/replication/ReplicaSynchronizer.cpp
+    src/replication/ReplicatedReservationRepository.cpp
+    src/replication/ReplicatedUserRepository.cpp
+    src/replication/ReplicationController.cpp
+    src/replication/ReplicationJson.cpp
+    src/replication/ReplicationSuppression.cpp
 )
 target_include_directories(users_core PUBLIC src)
 target_link_libraries(users_core PUBLIC httplib::httplib nlohmann_json::nlohmann_json tecflix_auth tecflix_telemetry unofficial-sodium::sodium)
@@ -97,6 +104,7 @@ add_executable(users_tests
     tests/CorsTest.cpp
     tests/ServerSetupTest.cpp
     tests/ProcessEnvironmentTest.cpp
+    tests/ReplicationTest.cpp
 )
 target_link_libraries(users_tests PRIVATE users_core GTest::gtest GTest::gtest_main)
 target_compile_options(users_tests PRIVATE ${TECFLIX_WARNINGS})

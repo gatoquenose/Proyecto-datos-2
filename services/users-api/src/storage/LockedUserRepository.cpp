@@ -44,4 +44,9 @@ UsageTotals LockedUserRepository::usageTotals() const {
     return inner_.usageTotals();
 }
 
+void LockedUserRepository::forEachUser(const std::function<void(const User&)>& visit) const {
+    const std::scoped_lock lock{mutex_};
+    inner_.forEachUser(visit);
+}
+
 }  // namespace tecflix::users

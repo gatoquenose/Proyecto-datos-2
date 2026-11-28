@@ -47,7 +47,10 @@ docker compose -p nodo-b --env-file deploy/nodo-b.env -f docker-compose.nodo.yml
 ## Estado de la replicación de datos
 
 - **Metadata y MongoDB:** replicados.
-- **Users:** el balanceador ya conmuta al nodo B, pero los datos de usuarios todavía **no se copian** entre nodos (siguiente entrega).
+- **Users:** cada cambio (usuarios y reservas de cuota) se copia al otro nodo en el momento (`USERS_PEER_HOST` / `USERS_PEER_PORT`).
+  Si el otro nodo está caído se omite y, al volver, se pone al día pidiendo una copia completa antes de atender. Límites: la copia
+  de una petición es de mejor esfuerzo (si falla, el otro nodo se corrige en su próximo arranque) y los usuarios eliminados mientras
+  el otro nodo estaba caído no se eliminan en él.
 - **Streaming:** igual, los archivos de video todavía **no se copian** entre nodos (siguiente entrega).
 
 ## MongoDB y el árbitro

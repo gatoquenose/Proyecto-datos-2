@@ -23,6 +23,8 @@ constexpr std::string_view kServiceNameVariable = "OTEL_SERVICE_NAME";
 constexpr std::string_view kOtlpEndpointVariable = "OTEL_EXPORTER_OTLP_ENDPOINT";
 constexpr std::string_view kSdkDisabledVariable = "OTEL_SDK_DISABLED";
 constexpr std::string_view kMetricIntervalVariable = "OTEL_METRIC_EXPORT_INTERVAL";  // milisegundos, como en el estándar
+constexpr std::string_view kPeerHostVariable = "USERS_PEER_HOST";  // otro nodo (réplica); sin definir = sin replicación
+constexpr std::string_view kPeerPortVariable = "USERS_PEER_PORT";
 constexpr std::string_view kDefaultServiceName = "users-api";
 constexpr std::uint64_t kDefaultMetricIntervalMs = 15000;
 constexpr std::uint64_t kMinMetricIntervalMs = 100;
@@ -110,6 +112,11 @@ Config Config::fromEnvironment(const IEnvironment& environment) {
     config.metricExportInterval = std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(
         integerOrDefault(environment, kMetricIntervalVariable, kDefaultMetricIntervalMs, kMinMetricIntervalMs,
                          kMaxMetricIntervalMs))};
+    config.peerHost = environment.get(kPeerHostVariable).value_or("");
+    config.peerPort = config.peerHost.empty()
+                          ? std::uint16_t{0}
+                          : static_cast<std::uint16_t>(
+                                integerOrDefault(environment, kPeerPortVariable, kDefaultPort, 1, kMaxPort));
     return config;
 }
 

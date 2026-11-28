@@ -69,6 +69,10 @@ void TracedRouter::Post(const std::string& pattern, httplib::Server::Handler han
     server_.Post(pattern, wrap("POST", pattern, std::move(handler)));
 }
 
+void TracedRouter::Put(const std::string& pattern, httplib::Server::Handler handler) {
+    server_.Put(pattern, wrap("PUT", pattern, std::move(handler)));
+}
+
 void TracedRouter::Patch(const std::string& pattern, httplib::Server::Handler handler) {
     server_.Patch(pattern, wrap("PATCH", pattern, std::move(handler)));
 }

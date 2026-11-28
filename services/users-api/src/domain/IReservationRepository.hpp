@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -30,6 +31,9 @@ public:
 
     // Reservas activas cuya fecha de expiración ya llegó (expiresAt <= now).
     [[nodiscard]] virtual std::vector<Reservation> findActiveExpiredBy(std::int64_t now) const = 0;
+
+    // Recorre todas las reservas. Lo usa la replicación para copiar todo al otro nodo.
+    virtual void forEach(const std::function<void(const Reservation&)>& visit) const = 0;
 };
 
 }  // namespace tecflix::users

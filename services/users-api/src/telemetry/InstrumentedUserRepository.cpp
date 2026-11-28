@@ -60,4 +60,8 @@ UsageTotals InstrumentedUserRepository::usageTotals() const {
     return inner_.usageTotals();
 }
 
+void InstrumentedUserRepository::forEachUser(const std::function<void(const User&)>& visit) const {
+    inner_.forEachUser(visit);
+}
+
 }  // namespace tecflix::users

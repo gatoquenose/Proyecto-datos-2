@@ -2,6 +2,8 @@
 
 #include <stdexcept>
 
+#include "replication/ReplicationSuppression.hpp"
+
 namespace tecflix::users {
 
 namespace {
@@ -132,6 +134,23 @@ std::size_t QuotaService::expireDueReservations() {
         expireIfDue(reservation);
     }
     return due.size();
+}
+
+void QuotaService::applyReplicatedReservation(const Reservation& reservation) {
+    const ReplicationSuppression suppression;
+    const std::scoped_lock lock{mutex_};
+    if (reservations_.find(reservation.id)) {
+        reservations_.update(reservation);
+    } else {
+        static_cast<void>(reservations_.add(reservation));
+    }
+}
+
+std::vector<Reservation> QuotaService::snapshotReservations() {
+    const std::scoped_lock lock{mutex_};
+    std::vector<Reservation> all;
+    reservations_.forEach([&all](const Reservation& reservation) { all.push_back(reservation); });
+    return all;
 }
 
 }  // namespace tecflix::users

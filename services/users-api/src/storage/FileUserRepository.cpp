@@ -147,6 +147,10 @@ UsageTotals FileUserRepository::usageTotals() const {
     return totals;
 }
 
+void FileUserRepository::forEachUser(const std::function<void(const User&)>& visit) const {
+    file_.forEachActive(visit);
+}
+
 AddResult FileUserRepository::add(const User& user) {
     validate(user);
     const std::string idIndexKey = idKey(user.id);

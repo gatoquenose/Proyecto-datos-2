@@ -21,6 +21,9 @@ services:
     build: { context: ., target: users-api }
     environment:
       USERS_DATA_DIR: /data/users
+      # Replicación: cada nodo copia sus cambios al otro nodo (instancia, no balanceador).
+      USERS_PEER_HOST: ${PEER_HOST}
+      USERS_PEER_PORT: ${PEER_USERS_PORT}
       SERVICE_INSTANCE_ID: ${NODE_NAME}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_ENDPOINT}
     volumes: ["users-data:/data/users"]

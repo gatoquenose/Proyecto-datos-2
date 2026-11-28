@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "domain/IReservationRepository.hpp"
 #include "domain/IUserRepository.hpp"
@@ -55,6 +56,12 @@ public:
 
     // Vence las reservas activas que ya pasaron su fecha y devuelve cuántas fueron.
     std::size_t expireDueReservations();
+
+    // Replicación: guarda tal cual una reserva que llegó del otro nodo (la crea o reemplaza la que había).
+    void applyReplicatedReservation(const Reservation& reservation);
+
+    // Replicación: copia de todas las reservas, para entregársela al otro nodo.
+    [[nodiscard]] std::vector<Reservation> snapshotReservations();
 
 private:
     [[nodiscard]] std::int64_t nowSeconds() const;

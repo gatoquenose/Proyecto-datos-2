@@ -74,4 +74,10 @@ std::vector<Reservation> FileReservationRepository::findActiveExpiredBy(std::int
     return expired;
 }
 
+void FileReservationRepository::forEach(const std::function<void(const Reservation&)>& visit) const {
+    for (std::uint64_t ordinal = 0; ordinal < file_.recordCount(); ++ordinal) {
+        visit(readAt(file_.offsetOfRecord(ordinal)));
+    }
+}
+
 }  // namespace tecflix::users

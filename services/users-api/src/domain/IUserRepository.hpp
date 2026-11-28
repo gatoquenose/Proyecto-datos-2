@@ -49,6 +49,9 @@ public:
 
     // Recorre todos los registros: cuesta lo mismo que leer users.dat completo.
     [[nodiscard]] virtual UsageTotals usageTotals() const = 0;
+
+    // Recorre los usuarios activos (no eliminados). Lo usa la replicación para copiar todo al otro nodo.
+    virtual void forEachUser(const std::function<void(const User&)>& visit) const = 0;
 };
 
 }  // namespace tecflix::users

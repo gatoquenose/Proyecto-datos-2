@@ -19,6 +19,7 @@ public:
 
     void Get(const std::string& pattern, httplib::Server::Handler handler);
     void Post(const std::string& pattern, httplib::Server::Handler handler);
+    void Put(const std::string& pattern, httplib::Server::Handler handler);
     void Patch(const std::string& pattern, httplib::Server::Handler handler);
     void Delete(const std::string& pattern, httplib::Server::Handler handler);
 

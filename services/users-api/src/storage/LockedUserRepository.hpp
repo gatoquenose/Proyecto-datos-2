@@ -23,6 +23,7 @@ public:
     [[nodiscard]] std::optional<User> findByUsername(std::string_view username) const override;
     [[nodiscard]] std::optional<User> findByEmail(std::string_view email) const override;
     [[nodiscard]] UsageTotals usageTotals() const override;
+    void forEachUser(const std::function<void(const User&)>& visit) const override;
 
 private:
     IUserRepository& inner_;

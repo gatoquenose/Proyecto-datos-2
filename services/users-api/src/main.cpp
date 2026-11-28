@@ -7,8 +7,10 @@
 #include <iostream>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include "api/Cors.hpp"
 
 #include "api/HealthController.hpp"
@@ -20,6 +22,12 @@
 #include "auth/UuidV4Generator.hpp"
 #include "config/Config.hpp"
 #include "config/ProcessEnvironment.hpp"
+#include "replication/HttpReplicaClient.hpp"
+#include "replication/ReplicaClient.hpp"
+#include "replication/ReplicaSynchronizer.hpp"
+#include "replication/ReplicatedReservationRepository.hpp"
+#include "replication/ReplicatedUserRepository.hpp"
+#include "replication/ReplicationController.hpp"
 #include "service/QuotaService.hpp"
 #include "service/ReservationSweeper.hpp"
 #include "service/UserService.hpp"
@@ -143,7 +151,15 @@ int main(int argc, char** argv) {
             logEvent(std::cerr, "warn", "se rehizo una operación de usuarios que había quedado a medias (WAL)");
         }
         LockedUserRepository lockedRepository{fileRepository};
-        InstrumentedUserRepository repository{lockedRepository, usersMetrics};
+        // Replicación con el otro nodo: sin USERS_PEER_HOST no copia nada (comportamiento de la V1).
+        NullReplicaClient noReplica;
+        std::unique_ptr<HttpReplicaClient> peerReplica;
+        if (!config.peerHost.empty()) {
+            peerReplica = std::make_unique<HttpReplicaClient>(config.peerHost, config.peerPort, config.serviceToken);
+        }
+        IReplicaClient& replica = peerReplica ? static_cast<IReplicaClient&>(*peerReplica) : noReplica;
+        ReplicatedUserRepository replicatedRepository{lockedRepository, replica};
+        InstrumentedUserRepository repository{replicatedRepository, usersMetrics};
 
         const tecflix::auth::JwtSigner signer{config.jwtSecret, clock, config.jwtLifetime};
         const tecflix::auth::JwtVerifier verifier{config.jwtSecret, clock};
@@ -152,7 +168,25 @@ int main(int argc, char** argv) {
         FilePageStore reservationPages{config.dataDirectory / kReservationsIndexFileName};
         BTree reservationIndex{reservationPages};
         FileReservationRepository reservations{config.dataDirectory / kReservationsFileName, reservationIndex};
-        QuotaService quota{repository, reservations, clock, config.reservationLifetime};
+        ReplicatedReservationRepository replicatedReservations{reservations, replica};
+        QuotaService quota{repository, replicatedReservations, clock, config.reservationLifetime};
+        if (peerReplica) {
+            // Antes de atender, se pide al otro nodo todo lo que este se perdió mientras estuvo apagado.
+            constexpr int kCatchUpAttempts = 3;
+            std::optional<CatchUpReport> caught;
+            for (int attempt = 1; attempt <= kCatchUpAttempts && !caught; ++attempt) {
+                caught = catchUpFromPeer(*peerReplica, repository, quota);
+                if (!caught && attempt < kCatchUpAttempts) {
+                    std::this_thread::sleep_for(std::chrono::seconds{1});
+                }
+            }
+            if (caught) {
+                logEvent(std::cout, "info", "replicación: copia del otro nodo aplicada (" + std::to_string(caught->users) +
+                                                " usuarios, " + std::to_string(caught->reservations) + " reservas)");
+            } else {
+                logEvent(std::cerr, "warn", "replicación: el otro nodo no respondió; se arranca con los datos locales");
+            }
+        }
         quota.expireDueReservations();  // al arrancar se recuperan las reservas que vencieron mientras estaba apagado
         const ReservationSweeper sweeper{quota, std::chrono::duration_cast<std::chrono::milliseconds>(config.reservationSweepInterval)};
 
@@ -175,6 +209,8 @@ int main(int argc, char** argv) {
         users.registerRoutes(router);
         const InternalQuotaController internalQuota{quota, config.serviceToken, traceIds};
         internalQuota.registerRoutes(router);
+        const ReplicationController replication{repository, quota, config.serviceToken, traceIds};
+        replication.registerRoutes(router);
 
         logEvent(std::cout, "info", "users-api escuchando en el puerto " + std::to_string(config.port));
         if (!server.listen(kBindAddress, config.port)) {
