@@ -53,3 +53,11 @@
 - **Métricas con los nombres de la SPEC:** `service_memory_usage` y `service_disk_usage` se declaran sin unidad para que
   Prometheus no les agregue `_bytes`; los contadores arrancan en 0 para aparecer desde el primer momento.
 - **Un solo `/ready` con verificación real:** responde 503 con el error común (y `traceId`) si el archivo de usuarios no responde.
+
+## Ajustes posteriores a V1.0
+
+- **Videos con procesamiento fallido:** el frontend los borra al recibir `failed` y la lista de Metadata nunca devuelve videos con
+  `status = failed`. Es una desviación de la SPEC, que pedía marcarlos como `failed` y mostrarlos.
+- **Métricas de Streaming:** `streaming_bytes_served_total` (tamaño del archivo servido, también en peticiones con `Range`, así que
+  puede sobrecontar) y `streaming_segments_served_total` (solo segmentos `.m4s`).
+- **Barra de cuota:** muestra MB por debajo de 1 GB y el porcentaje con dos decimales.

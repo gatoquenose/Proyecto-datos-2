@@ -195,6 +195,8 @@ public:
           frontendOrigin_(envOr("FRONTEND_ORIGIN", "http://localhost:5173")),
           uploadsStarted_(meter->CreateUInt64Counter("streaming_uploads_started_total", "Subidas iniciadas", "{upload}")),
           quotaRejected_(meter->CreateUInt64Counter("streaming_uploads_quota_rejected_total", "Subidas rechazadas por cuota", "{upload}")),
+          bytesServed_(meter->CreateUInt64Counter("streaming_bytes_served_total", "Bytes de video servidos", "By")),
+          segmentsServed_(meter->CreateUInt64Counter("streaming_segments_served_total", "Segmentos DASH servidos", "{segment}")),
           transcodeDuration_(meter->CreateDoubleHistogram("streaming_transcode_duration_seconds", "Duracion de transcodificacion", "s")) {
         fs::create_directories(root_ / "sessions");
         fs::create_directories(root_ / "uploads");
@@ -302,6 +304,8 @@ private:
     std::string frontendOrigin_;
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<std::uint64_t>> uploadsStarted_;
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<std::uint64_t>> quotaRejected_;
+    opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<std::uint64_t>> bytesServed_;
+    opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<std::uint64_t>> segmentsServed_;
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>> transcodeDuration_;
     bool toolsAvailable_ = false;
     std::condition_variable cv_;
@@ -530,6 +534,11 @@ private:
             mime = rendition >= videoRenditions && videoRenditions > 0 ? "audio/mp4" : "video/mp4";
         }
         res.set_file_content(fs::absolute(path).string(), mime);
+        // Metricas de servicio (SPEC): bytes enviados y segmentos DASH entregados.
+        std::error_code sizeError;
+        const auto fileSize = fs::file_size(path, sizeError);
+        if (!sizeError) bytesServed_->Add(static_cast<std::uint64_t>(fileSize));
+        if (!manifest && !thumbnail && std::regex_match(filename, segmentRegex)) segmentsServed_->Add(1);
     }
 
     std::optional<auth::JwtClaims> user(const httplib::Request& req, httplib::Response& res) {

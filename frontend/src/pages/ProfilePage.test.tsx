@@ -27,7 +27,7 @@ describe("ProfilePage", () => {
 
   it("muestra cuota de solo lectura y username inmutable", async () => {
     await renderProfile();
-    expect(await screen.findByText("0.10 GB / 5.00 GB")).toBeInTheDocument();
+    expect(await screen.findByText("100.00 MB / 5.00 GB")).toBeInTheDocument();
     expect(screen.getByText("4.90 GB disponibles")).toBeInTheDocument();
     expect(screen.getByText("El username es inmutable.")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Cuota de almacenamiento" })).toBeInTheDocument();
@@ -38,7 +38,7 @@ describe("ProfilePage", () => {
   it("edita el correo enviando solo email y muestra errores por campo", async () => {
     users.updateUser.mockRejectedValueOnce(new ApiError(409, { code: "EMAIL_EXISTS", message: "Correo existente.", details: null, traceId: "trace" }));
     await renderProfile();
-    await screen.findByText("0.10 GB / 5.00 GB");
+    await screen.findByText("100.00 MB / 5.00 GB");
     const email = screen.getByLabelText("Correo");
     fireEvent.change(email, { target: { value: "new@test.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Guardar correo" }));
@@ -49,7 +49,7 @@ describe("ProfilePage", () => {
 
   it.each(["Ana.Tec", "ana.tec "])("mantiene deshabilitada la eliminación para %j", async (value) => {
     await renderProfile();
-    await screen.findByText("0.10 GB / 5.00 GB");
+    await screen.findByText("100.00 MB / 5.00 GB");
     fireEvent.click(screen.getByRole("button", { name: "Eliminar mi cuenta" }));
     const confirm = screen.getByRole("button", { name: "Eliminar cuenta" });
     expect(confirm).toBeDisabled();
@@ -59,7 +59,7 @@ describe("ProfilePage", () => {
 
   it("cierra con Escape y limpia el username al reabrir el diálogo", async () => {
     await renderProfile();
-    await screen.findByText("0.10 GB / 5.00 GB");
+    await screen.findByText("100.00 MB / 5.00 GB");
     fireEvent.click(screen.getByRole("button", { name: "Eliminar mi cuenta" }));
     fireEvent.change(screen.getByLabelText("Confirmar username"), { target: { value: "ana.tec" } });
     expect(screen.getByRole("button", { name: "Eliminar cuenta" })).toBeEnabled();
@@ -73,7 +73,7 @@ describe("ProfilePage", () => {
   it("elimina con éxito, limpia la sesión y navega al login", async () => {
     users.deleteUser.mockResolvedValueOnce(undefined);
     await renderProfile();
-    await screen.findByText("0.10 GB / 5.00 GB");
+    await screen.findByText("100.00 MB / 5.00 GB");
     fireEvent.click(screen.getByRole("button", { name: "Eliminar mi cuenta" }));
     fireEvent.change(screen.getByLabelText("Confirmar username"), { target: { value: "ana.tec" } });
     expect(screen.getByRole("button", { name: "Eliminar cuenta" })).toBeEnabled();
@@ -86,7 +86,7 @@ describe("ProfilePage", () => {
   it("muestra el error de eliminación y conserva la sesión", async () => {
     users.deleteUser.mockRejectedValueOnce(new ApiError(409, { code: "INVALID_STATE", message: "No se puede eliminar.", details: null, traceId: "delete-trace" }));
     await renderProfile();
-    await screen.findByText("0.10 GB / 5.00 GB");
+    await screen.findByText("100.00 MB / 5.00 GB");
     fireEvent.click(screen.getByRole("button", { name: "Eliminar mi cuenta" }));
     fireEvent.change(screen.getByLabelText("Confirmar username"), { target: { value: "ana.tec" } });
     fireEvent.click(screen.getByRole("button", { name: "Eliminar cuenta" }));

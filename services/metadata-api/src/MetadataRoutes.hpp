@@ -365,6 +365,8 @@ inline Response list_videos(const Request& request, mongocxx::database& db,
 
     b::array conditions;
     conditions.append(b::make_document(b::kvp("deletedAt", bsoncxx::types::b_null{})));
+    // Un video cuyo procesamiento fallo no se muestra en la lista (decision de V1.0, ver docs/decisiones.md).
+    conditions.append(b::make_document(b::kvp("status", b::make_document(b::kvp("$ne", "failed")))));
     if (owner == "me") {
         conditions.append(b::make_document(b::kvp("ownerId", claims.subject)));
     } else {
