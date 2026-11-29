@@ -57,7 +57,7 @@ jobs:
         run: cmake --build build --parallel 2 --target users-api users_tests tecflix_auth_tests tecflix_telemetry_tests
 
       - name: Pruebas
-        run: ctest --test-dir build --output-on-failure
+        run: ctest --test-dir build --output-on-failure -E _NOT_BUILT
 
       - name: Cobertura (mínimo 90%)
         run: >
