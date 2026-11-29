@@ -105,3 +105,4 @@ Step 'manifiesto DASH' {
     if ($m.Content -notmatch '<MPD') { throw 'la respuesta no es un manifiesto MPD' }
 }
 Write-Host 'FLUJO COMPLETO OK' -ForegroundColor Green
+Write-Host ('VIDEO_ID=' + $video.id + '  USUARIO=' + $user + '  CLAVE=' + $pass) -ForegroundColor Yellow
