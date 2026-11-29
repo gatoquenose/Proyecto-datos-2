@@ -87,6 +87,16 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     depends_on: [users-api, metadata-api, streaming-api]
+    # El nombre del nodo par puede resolverse tambien a una direccion IPv6 inalcanzable (Docker Desktop):
+    # cada intento fallido a esa direccion retrasa las peticiones. Se usa solo su IPv4; si no se resuelve, queda el nombre.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        ip=$$(getent ahostsv4 "$$PEER_HOST" | awk 'NR==1{print $$1}')
+        if [ -n "$$ip" ]; then export PEER_HOST="$$ip"; fi
+        echo "nginx: nodo par en $$PEER_HOST"
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
     environment:
       PEER_HOST: ${PEER_HOST}
       PEER_USERS_PORT: ${PEER_USERS_PORT}
