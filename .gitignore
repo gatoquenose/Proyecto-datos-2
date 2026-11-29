@@ -28,3 +28,8 @@ data/
 *.m4s
 
 /services/metadata-api/src/MetadataProcessingCallbacks.hpp.bak
+
+# CI / pruebas
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/

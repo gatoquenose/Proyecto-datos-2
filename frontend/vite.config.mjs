@@ -22,5 +22,21 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: "./src/test/setup.ts",
     globals: true,
+    // Playwright (e2e/) se ejecuta con su propio comando; Vitest solo corre las pruebas unitarias.
+    exclude: ["node_modules/**", "e2e/**", "dist/**"],
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      // Se excluye lo que no es logica propia: tipos generados, mocks de desarrollo, arranque y archivos de prueba.
+      exclude: [
+        "src/**/*.test.{ts,tsx}",
+        "src/test/**",
+        "src/types/generated/**",
+        "src/mocks/**",
+        "src/main.tsx",
+      ],
+      reporter: ["text-summary", "text", "lcov"],
+      thresholds: { lines: 90, statements: 90, functions: 90, branches: 80 },
+    },
   },
 });

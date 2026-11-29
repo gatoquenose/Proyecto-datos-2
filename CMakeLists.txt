@@ -80,3 +80,21 @@ target_link_libraries(streaming-api PRIVATE
     unofficial-sodium::sodium
     tecflix_telemetry
 )
+
+# Pruebas unitarias de Metadata y Streaming (solo logica pura, sin MongoDB ni OpenTelemetry).
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
+
+add_executable(metadata_tests services/metadata-api/tests/MetadataValidationTest.cpp)
+target_include_directories(metadata_tests PRIVATE services/metadata-api/src)
+target_link_libraries(metadata_tests PRIVATE tecflix_common tecflix_auth
+    nlohmann_json::nlohmann_json unofficial-sodium::sodium GTest::gtest GTest::gtest_main)
+gtest_discover_tests(metadata_tests)
+
+add_executable(streaming_tests
+    services/streaming-api/tests/StreamReplicationTest.cpp
+    services/streaming-api/tests/StreamingProcessingTest.cpp)
+target_include_directories(streaming_tests PRIVATE services/streaming-api/src)
+target_link_libraries(streaming_tests PRIVATE httplib::httplib nlohmann_json::nlohmann_json
+    GTest::gtest GTest::gtest_main)
+gtest_discover_tests(streaming_tests DISCOVERY_TIMEOUT 60)

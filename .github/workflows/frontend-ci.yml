@@ -1,0 +1,68 @@
+name: frontend-ci
+
+on:
+  push:
+    paths:
+      - "frontend/**"
+      - "docs/openapi/**"
+      - ".github/workflows/frontend-ci.yml"
+  pull_request:
+    branches: [integracion-vega, v2-redundancia]
+  workflow_dispatch:
+
+jobs:
+  unit:
+    name: Lint, tipos y pruebas unitarias (cobertura mínima 90 %)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Compilar (TypeScript + Vite)
+        run: npm run build
+      - name: Pruebas unitarias con cobertura
+        # Falla si las líneas, sentencias o funciones bajan de 90 % (umbrales en vite.config.mjs).
+        run: npx vitest run --coverage
+      - name: Guardar cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-cobertura
+          path: frontend/coverage
+
+  e2e:
+    name: Pruebas funcionales (Playwright)
+    runs-on: ubuntu-24.04
+    needs: unit
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Instalar Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Pruebas funcionales
+        run: npx playwright test
+      - name: Guardar informe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-informe
+          path: |
+            frontend/playwright-report
+            frontend/test-results
