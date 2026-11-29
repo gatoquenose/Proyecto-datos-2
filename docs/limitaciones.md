@@ -16,3 +16,11 @@ Lo que el sistema **no** garantiza, dicho con claridad.
 
 ## Procesamiento de video
 - FFmpeg falla con algunos videos (códecs o contenedores no soportados). Esos videos quedan en estado `failed` y no se muestran en la lista.
+
+## Rendimiento y seguridad de las optimizaciones (V2)
+- **Permiso de reproducción en memoria (Streaming):** el permiso para ver un video se recuerda `STREAMING_ACCESS_CACHE_SECONDS` (10 s por defecto).
+  Si un video pasa de público a privado, otro usuario puede seguir viéndolo hasta 10 s. `0` apaga la memoria. Al borrar un video se olvida todo.
+- **Login (Users):** es lo más costoso (Argon2id). Se limitan a 2-8 los hashes simultáneos (`USERS_HASH_CONCURRENCY`) para no agotar la RAM
+  (cada hash usa 64 MiB); con muchos inicios de sesión a la vez esperan su turno y su latencia sube.
+- **Metadata:** atiende hasta 64 conexiones a la vez (`METADATA_MAX_CONNECTIONS`); una conexión inactiva libera su hilo a los 30 s.
+- **Mediciones:** una sola repetición por corrida y, con dos nodos en el mismo computador, no se mide escalado real. Ver `docs/pruebas-de-carga.md`.
