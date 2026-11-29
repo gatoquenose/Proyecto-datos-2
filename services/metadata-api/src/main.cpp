@@ -1,5 +1,6 @@
 #include "tecflix_http.hpp"
 #include <mongocxx/client.hpp>
+#include <mongocxx/pool.hpp>
 #include <mongocxx/instance.hpp>
 #include <mongocxx/uri.hpp>
 #include <bsoncxx/builder/basic/document.hpp>
@@ -72,13 +73,14 @@ int main() {
         const char* mongoUri = std::getenv("MONGO_URI");
 
         // Crear la conexion con MongoDB
-        mongocxx::client cliente{
-            mongocxx::uri{
-                (mongoUri && *mongoUri)
-                    ? mongoUri
-                    : "mongodb://127.0.0.1:27017"
-            }
+        const mongocxx::uri uriMongo{
+            (mongoUri && *mongoUri)
+                ? mongoUri
+                : "mongodb://127.0.0.1:27017"
         };
+        mongocxx::client cliente{uriMongo};
+        // Un cliente de mongocxx no admite varios hilos a la vez: cada peticion toma uno del pool.
+        mongocxx::pool poolMongo{uriMongo};
 
         // Seleccionar la base de datos Tecflix
         auto baseDatos = cliente["tecflix"];
@@ -113,7 +115,7 @@ int main() {
         
         // Iniciar el servidor HTTP
         
-        auto handler = [&baseDatos, &verificador](const auto& request) {
+        auto handler = [&verificador](const auto& request, mongocxx::database& baseDatos) {
             using namespace tecflix;
 
             if (auto extra = tecflix::metadata::handle_extra_routes(
@@ -498,7 +500,9 @@ int main() {
                 response.body() = R"({"status":"ok"})";
             } else if (isGet && route == "/api/v1/ready") {
                 try {
-                    baseDatos.run_command(bsoncxx::builder::basic::make_document(bsoncxx::builder::basic::kvp("ping", 1)).view());
+                    auto entradaPool = poolMongo.acquire();
+                    auto dbListo = (*entradaPool)["tecflix"];
+                    dbListo.run_command(bsoncxx::builder::basic::make_document(bsoncxx::builder::basic::kvp("ping", 1)).view());
                     response.body() = R"({"status":"ready"})";
                 } catch (const std::exception&) {
                     response.result(http::status::service_unavailable);
@@ -508,7 +512,9 @@ int main() {
                                                      {"traceId", span.traceId()}}.dump();
                 }
             } else {
-                response = handler(request);
+                auto entradaPool = poolMongo.acquire();
+                auto dbPeticion = (*entradaPool)["tecflix"];
+                response = handler(request, dbPeticion);
             }
 
             response.set(http::field::access_control_allow_origin, frontendOrigin);

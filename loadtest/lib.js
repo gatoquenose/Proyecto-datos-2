@@ -7,6 +7,7 @@ export const TAG = __ENV.TAG || 'prueba';
 export const STEPS = (__ENV.STEPS || '5,10,25,50,100,200').split(',').map(Number);
 const STEP_S = Number(__ENV.STEP_S || 30);
 const USERS = Number(__ENV.USERS || 20);
+const CODES = [0, 400, 401, 403, 404, 409, 429, 500, 502, 503, 504];
 
 // Cada escalon: 5 s para subir a los VU del escalon y el resto manteniendolos.
 export function buildOptions() {
@@ -24,6 +25,8 @@ export function buildOptions() {
     thresholds: {
       http_req_failed: [{ threshold: 'rate<0.01', abortOnFail: false }],
       http_req_duration: [{ threshold: 'p(95)<500', abortOnFail: false }],
+      // Contadores por codigo de respuesta (solo para que aparezcan en el resumen).
+      ...Object.fromEntries(CODES.map((c) => [`http_reqs{status:${c}}`, ['count>=0']])),
     },
     summaryTrendStats: ['avg', 'min', 'med', 'p(90)', 'p(95)', 'p(99)', 'max'],
   };
@@ -63,6 +66,15 @@ function fmt(n) {
   return n === undefined ? '-' : n.toFixed(1);
 }
 
+function errorCodes(data) {
+  const out = [];
+  for (const c of CODES) {
+    const m = data.metrics[`http_reqs{status:${c}}`];
+    if (m && m.values.count > 0) out.push(`${c === 0 ? 'sin-respuesta' : c}=${m.values.count}`);
+  }
+  return out.length ? out.join(' ') : 'ninguno';
+}
+
 export function summary(service, scenario, data) {
   const d = data.metrics.http_req_duration.values;
   const reqs = data.metrics.http_reqs.values;
@@ -70,7 +82,7 @@ export function summary(service, scenario, data) {
   const lineas = [
     `\n=== ${service} | escenario ${scenario} | corrida ${TAG} ===`,
     `peticiones: ${reqs.count}   por segundo (promedio): ${fmt(reqs.rate)}   VU maximos: ${STEPS[STEPS.length - 1]}`,
-    `fallidas: ${failed.toFixed(2)} %`,
+    `fallidas: ${failed.toFixed(2)} %   codigos de error: ${errorCodes(data)}`,
     `latencia ms -> promedio ${fmt(d.avg)} | mediana ${fmt(d.med)} | p90 ${fmt(d['p(90)'])} | p95 ${fmt(d['p(95)'])} | p99 ${fmt(d['p(99)'])} | max ${fmt(d.max)}`,
     `resultado completo en loadtest/results/${service}-${scenario}-${TAG}.json\n`,
   ];
