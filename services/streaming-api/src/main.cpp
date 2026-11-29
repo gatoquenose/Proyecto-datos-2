@@ -8,6 +8,7 @@
 #include "tecflix/auth/JwtVerifier.hpp"
 #include "tecflix/auth/SystemClock.hpp"
 #include "StreamingProcessingE2.hpp"
+#include "StreamReplication.hpp"
 #include "tecflix/telemetry/TelemetrySetup.hpp"
 #include "tecflix/telemetry/OtelHttpServerMetrics.hpp"
 #include "tecflix/telemetry/ServerSpan.hpp"
@@ -50,7 +51,8 @@ namespace auth = tecflix::auth;
 namespace {
 constexpr std::size_t kChunkBytes = 4 * 1024 * 1024;
 constexpr std::uint64_t kMaxVideoBytes = 5ULL * 1024 * 1024 * 1024;
-constexpr std::size_t kMaxBodyBytes = kChunkBytes + 1024;
+// Cubre los fragmentos de subida (4 MiB) y los segmentos DASH replicados entre nodos.
+constexpr std::size_t kMaxBodyBytes = 32 * 1024 * 1024;
 
 std::string envOr(const char* key, std::string fallback) {
     if (const char* value = std::getenv(key); value && *value) return value;
@@ -118,7 +120,7 @@ struct Upload {
     std::string uploadId, videoId, ownerId, contentType, fileChecksum, status = "active", error;
     std::uint64_t sizeBytes = 0, receivedBytes = 0, reservedBytes = 0;
     int durationSeconds = 0, videoRenditions = 0;
-    bool quotaSettled = false, metadataSynced = false;
+    bool quotaSettled = false, metadataSynced = false, replicated = false;
     unsigned totalChunks = 0;
     std::set<unsigned> receivedChunks;
 };
@@ -140,6 +142,7 @@ void save(const fs::path& root, const Upload& u) {
     Json j = asJson(u);
     j["contentType"] = u.contentType;
     j["fileChecksum"] = u.fileChecksum;
+    j["replicated"] = u.replicated;
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out) throw std::runtime_error("No fue posible guardar el estado de subida");
@@ -150,6 +153,27 @@ void save(const fs::path& root, const Upload& u) {
     fs::remove(path, ec);  // Windows no permite renombrar sobre archivo existente.
     fs::rename(temp, path);
 }
+Upload uploadFromJson(const Json& j) {
+    Upload u;
+    u.uploadId = j.at("uploadId").get<std::string>();
+    u.videoId = j.at("videoId").get<std::string>();
+    u.ownerId = j.at("ownerId").get<std::string>();
+    u.contentType = j.at("contentType").get<std::string>();
+    u.fileChecksum = j.at("fileChecksum").get<std::string>();
+    u.status = j.at("status").get<std::string>();
+    u.sizeBytes = j.at("sizeBytes").get<std::uint64_t>();
+    u.receivedBytes = j.at("receivedBytes").get<std::uint64_t>();
+    u.totalChunks = j.at("totalChunks").get<unsigned>();
+    u.reservedBytes = j.value("reservedBytes", u.sizeBytes);
+    u.durationSeconds = j.value("durationSeconds", 0);
+    u.videoRenditions = j.value("videoRenditions", 0);
+    u.quotaSettled = j.value("quotaSettled", false);
+    u.metadataSynced = j.value("metadataSynced", false);
+    if (j.contains("error") && j["error"].is_string()) u.error = j["error"].get<std::string>();
+    for (const auto& c : j.at("receivedChunks")) u.receivedChunks.insert(c.get<unsigned>());
+    u.replicated = j.value("replicated", false);
+    return u;
+}
 std::map<std::string, Upload> load(const fs::path& root) {
     std::map<std::string, Upload> result;
     const auto dir = root / "sessions";
@@ -159,23 +183,7 @@ std::map<std::string, Upload> load(const fs::path& root) {
         try {
             std::ifstream in(entry.path(), std::ios::binary);
             Json j; in >> j;
-            Upload u;
-            u.uploadId = j.at("uploadId").get<std::string>();
-            u.videoId = j.at("videoId").get<std::string>();
-            u.ownerId = j.at("ownerId").get<std::string>();
-            u.contentType = j.at("contentType").get<std::string>();
-            u.fileChecksum = j.at("fileChecksum").get<std::string>();
-            u.status = j.at("status").get<std::string>();
-            u.sizeBytes = j.at("sizeBytes").get<std::uint64_t>();
-            u.receivedBytes = j.at("receivedBytes").get<std::uint64_t>();
-            u.totalChunks = j.at("totalChunks").get<unsigned>();
-            u.reservedBytes = j.value("reservedBytes", u.sizeBytes);
-            u.durationSeconds = j.value("durationSeconds", 0);
-            u.videoRenditions = j.value("videoRenditions", 0);
-            u.quotaSettled = j.value("quotaSettled", false);
-            u.metadataSynced = j.value("metadataSynced", false);
-            if (j.contains("error") && j["error"].is_string()) u.error = j["error"].get<std::string>();
-            for (const auto& c : j.at("receivedChunks")) u.receivedChunks.insert(c.get<unsigned>());
+            Upload u = uploadFromJson(j);
             if (uuid(u.uploadId) && uuid(u.videoId) && uuid(u.ownerId)) result.emplace(u.uploadId, std::move(u));
         } catch (const std::exception& ex) {
             std::cerr << "Estado invalido " << entry.path().filename().string() << ": " << ex.what() << '\n';
@@ -188,10 +196,11 @@ class StreamingApi {
 public:
     StreamingApi(std::string secret, std::string serviceToken, fs::path root,
                  std::string usersHost, int usersPort, std::string metadataHost, int metadataPort,
+                 tecflix::streaming::replication::PeerClient peer,
                  const opentelemetry::nostd::shared_ptr<opentelemetry::metrics::Meter>& meter)
         : clock_(), verifier_(std::move(secret), clock_), token_(std::move(serviceToken)), root_(std::move(root)),
         usersHost_(std::move(usersHost)), usersPort_(usersPort), metadataHost_(std::move(metadataHost)),
-        metadataPort_(metadataPort), transcoder_(envOr("FFMPEG_BIN", "ffmpeg"), envOr("FFPROBE_BIN", "ffprobe")),
+        metadataPort_(metadataPort), peer_(std::move(peer)), transcoder_(envOr("FFMPEG_BIN", "ffmpeg"), envOr("FFPROBE_BIN", "ffprobe")),
           frontendOrigin_(envOr("FRONTEND_ORIGIN", "http://localhost:5173")),
           uploadsStarted_(meter->CreateUInt64Counter("streaming_uploads_started_total", "Subidas iniciadas", "{upload}")),
           quotaRejected_(meter->CreateUInt64Counter("streaming_uploads_quota_rejected_total", "Subidas rechazadas por cuota", "{upload}")),
@@ -212,7 +221,7 @@ public:
         // En reinicios se recuperan trabajos que ya tenian original.bin y notificaciones pendientes.
         for (const auto& [id, u] : uploads_) {
             if ((u.status == "processing" && fs::exists(root_ / "uploads" / id / "original.bin")) ||
-                (u.status == "ready" && !u.metadataSynced)) jobs_.push_back(id);
+                (u.status == "ready" && (!u.metadataSynced || (peer_.enabled() && !u.replicated)))) jobs_.push_back(id);
         }
         toolsAvailable_ = transcoder_.available();
         worker_ = std::thread([this] { workLoop(); });
@@ -282,6 +291,9 @@ public:
             }
             media(req, res, filename);
         }));
+        server.Put(R"(/api/v1/internal/replication/uploads/([0-9A-Fa-f-]{36})/files/([A-Za-z0-9_.~-]+))", traced("/api/v1/internal/replication/uploads/{id}/files/{file}", [this](const auto& req, auto& res) { receiveFile(req, res); }));
+        server.Put(R"(/api/v1/internal/replication/uploads/([0-9A-Fa-f-]{36}))", traced("/api/v1/internal/replication/uploads/{id}", [this](const auto& req, auto& res) { receiveSession(req, res); }));
+        server.Delete(R"(/api/v1/internal/replication/videos/([0-9A-Fa-f-]{36}))", traced("/api/v1/internal/replication/videos/{id}", [this](const auto& req, auto& res) { receiveDelete(req, res); }));
         server.Options(R"(/api/v1/(videos|uploads)/.*)", traced("/api/v1/{resource}/*", [this](const auto& req, auto& res) {
         res.status = req.get_header_value("Origin") == frontendOrigin_
             ? 204 : 403;
@@ -298,6 +310,7 @@ private:
     fs::path root_;
     std::string usersHost_, metadataHost_;
     int usersPort_, metadataPort_;
+    tecflix::streaming::replication::PeerClient peer_;
     std::mutex mutex_;
     std::map<std::string, Upload> uploads_;
     tecflix::streaming::FfmpegTranscoder transcoder_;
@@ -407,7 +420,11 @@ private:
                 performPhysicalDeletion(deletionId);
                 continue;
             }
-            if (snapshot.status == "ready" && !snapshot.metadataSynced) {
+            if (snapshot.status == "ready" && (!snapshot.metadataSynced || (peer_.enabled() && !snapshot.replicated))) {
+                if (snapshot.metadataSynced) {
+                    replicateVideo(id);
+                    continue;
+                }
                 const bool synced = notifyMetadata(snapshot, true, snapshot.durationSeconds,
                     tecflix::streaming::sumBytes(root_ / "uploads" / id / "original.bin") +
                     tecflix::streaming::sumBytes(root_ / "uploads" / id / "dash") +
@@ -417,6 +434,7 @@ private:
                     auto it = uploads_.find(id);
                     if (it != uploads_.end()) { it->second.metadataSynced = true; save(root_, it->second); }
                 }
+                replicateVideo(id);
                 continue;
             }
             if (snapshot.status != "processing") continue;
@@ -460,6 +478,7 @@ private:
                     auto it = uploads_.find(id);
                     if (it != uploads_.end()) { it->second.metadataSynced = synced; save(root_, it->second); }
                 }
+                replicateVideo(id);
                 std::cout << "DASH listo: " << snapshot.videoId << " (" << result.durationSeconds << " s)\n";
             } catch (const std::exception& ex) {
                 std::string reason = ex.what();
@@ -490,6 +509,103 @@ private:
             }
         }
     }
+    // ---- Replicacion entre nodos -------------------------------------------------
+    // Copia al nodo par los archivos reproducibles de un video "ready". Se ejecuta en el
+    // worker; si el par no responde, queda pendiente y se reintenta al reiniciar este nodo.
+    void replicateVideo(const std::string& id) {
+        if (!peer_.enabled()) return;
+        Json session;
+        {
+            std::lock_guard lock(mutex_);
+            const auto it = uploads_.find(id);
+            if (it == uploads_.end() || it->second.status != "ready" || it->second.replicated) return;
+            session = asJson(it->second);
+            session["contentType"] = it->second.contentType;
+            session["fileChecksum"] = it->second.fileChecksum;
+        }
+        const bool ok = peer_.pushVideo(root_, id, session);
+        if (!ok) {
+            std::cerr << "Replicacion pendiente de " << id << " (nodo par no disponible)\n";
+            return;
+        }
+        std::lock_guard lock(mutex_);
+        const auto it = uploads_.find(id);
+        if (it != uploads_.end()) { it->second.replicated = true; save(root_, it->second); }
+    }
+
+    bool serviceAuthorized(const httplib::Request& req, httplib::Response& res) {
+        if (!tecflix::streaming::replication::tokenMatches(req.get_header_value("Authorization"), token_)) {
+            fail(res, 401, "INVALID_TOKEN", "Token de servicio invalido");
+            return false;
+        }
+        return true;
+    }
+
+    void receiveFile(const httplib::Request& req, httplib::Response& res) {
+        if (!serviceAuthorized(req, res)) return;
+        const auto id = req.matches[1].str();
+        const auto rel = tecflix::streaming::replication::decodeRel(req.matches[2].str());
+        if (!uuid(id) || !tecflix::streaming::replication::safeRelativePath(rel)) {
+            fail(res, 400, "VALIDATION_ERROR", "Ruta de archivo invalida"); return;
+        }
+        if (!tecflix::streaming::replication::storeFile(root_, id, rel, req.body)) {
+            fail(res, 500, "INTERNAL_ERROR", "No se pudo guardar el archivo"); return;
+        }
+        res.status = 204;
+    }
+
+    // La sesion llega al final: solo entonces el video queda reproducible en este nodo.
+    void receiveSession(const httplib::Request& req, httplib::Response& res) {
+        if (!serviceAuthorized(req, res)) return;
+        const auto id = req.matches[1].str();
+        Upload u;
+        try {
+            u = uploadFromJson(Json::parse(req.body));
+        } catch (const std::exception&) {
+            fail(res, 400, "VALIDATION_ERROR", "Sesion invalida"); return;
+        }
+        if (u.uploadId != id || !uuid(u.uploadId) || !uuid(u.videoId) || !uuid(u.ownerId) || u.status != "ready") {
+            fail(res, 400, "VALIDATION_ERROR", "Sesion invalida"); return;
+        }
+        if (!fs::is_regular_file(root_ / "uploads" / id / "dash" / "manifest.mpd")) {
+            fail(res, 409, "INVALID_STATE", "Faltan archivos del video"); return;
+        }
+        // Metadata ya conoce el video y la cuota la maneja Users: aqui no se repite nada.
+        u.metadataSynced = true;
+        u.replicated = true;
+        try {
+            std::lock_guard lock(mutex_);
+            save(root_, u);
+            uploads_[id] = std::move(u);
+        } catch (const std::exception&) {
+            fail(res, 500, "INTERNAL_ERROR", "No se pudo guardar la sesion"); return;
+        }
+        res.status = 204;
+    }
+
+    void receiveDelete(const httplib::Request& req, httplib::Response& res) {
+        if (!serviceAuthorized(req, res)) return;
+        const auto videoId = req.matches[1].str();
+        if (!uuid(videoId)) { fail(res, 400, "VALIDATION_ERROR", "videoId invalido"); return; }
+        try {
+            std::vector<std::string> ids;
+            {
+                std::lock_guard lock(mutex_);
+                for (const auto& [uploadId, u] : uploads_)
+                    if (u.videoId == videoId && u.status == "ready") ids.push_back(uploadId);
+            }
+            for (const auto& id : ids) {
+                fs::remove_all(root_ / "uploads" / id);
+                fs::remove(root_ / "sessions" / (id + ".json"));
+                std::lock_guard lock(mutex_);
+                uploads_.erase(id);
+            }
+        } catch (const std::exception&) {
+            fail(res, 500, "INTERNAL_ERROR", "No se pudo borrar la copia"); return;
+        }
+        res.status = 204;
+    }
+
     void media(const httplib::Request& req, httplib::Response& res, const std::string& filename) {
         const auto claims = user(req, res);
         if (!claims) return;
@@ -858,6 +974,8 @@ private:
                 std::lock_guard lock(mutex_);
                 uploads_.erase(id);
             }
+            // Mejor esfuerzo: si el par esta caido, sus copias quedan huerfanas (docs/limitaciones.md).
+            if (!peer_.pushDelete(videoId)) std::cerr << "No se pudo replicar el borrado de " << videoId << " al nodo par\n";
             httplib::Client client(metadataHost_, metadataPort_);
             client.set_connection_timeout(3);
             client.set_read_timeout(8);
@@ -922,7 +1040,10 @@ int main() {
         tecflix::telemetry::OtelHttpServerMetrics httpMetrics{meter};
         StreamingApi app(secret, token, storage,
                         envOr("USERS_API_HOST", "127.0.0.1"), std::stoi(envOr("USERS_API_PORT", "8081")),
-                         envOr("METADATA_API_HOST", "127.0.0.1"), std::stoi(envOr("METADATA_API_PORT", "8082")), meter);
+                         envOr("METADATA_API_HOST", "127.0.0.1"), std::stoi(envOr("METADATA_API_PORT", "8082")),
+                         tecflix::streaming::replication::PeerClient(
+                             envOr("STREAMING_PEER_HOST", ""), std::stoi(envOr("STREAMING_PEER_PORT", "0")), token),
+                         meter);
         // Destroy the registry before the sampler and before the API it observes.
         std::unique_ptr<tecflix::telemetry::ProcessSampler> processSampler;
         tecflix::telemetry::GaugeRegistry gauges{meter};

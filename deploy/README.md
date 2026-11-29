@@ -51,7 +51,9 @@ docker compose -p nodo-b --env-file deploy/nodo-b.env -f docker-compose.nodo.yml
   Si el otro nodo está caído se omite y, al volver, se pone al día pidiendo una copia completa antes de atender. Límites: la copia
   de una petición es de mejor esfuerzo (si falla, el otro nodo se corrige en su próximo arranque) y los usuarios eliminados mientras
   el otro nodo estaba caído no se eliminan en él.
-- **Streaming:** igual, los archivos de video todavía **no se copian** entre nodos (siguiente entrega).
+- **Streaming:** cuando un video queda listo, sus archivos reproducibles (`dash/` y la miniatura) se copian al otro nodo
+  (`STREAMING_PEER_HOST` / `STREAMING_PEER_PORT`); el original no se copia. Si el otro nodo está caído, la copia queda pendiente
+  y se reintenta al reiniciar el nodo que tiene el video. Una subida **en curso** no continúa en el otro nodo si el primero cae.
 
 ## MongoDB y el árbitro
 
