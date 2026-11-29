@@ -1,55 +1,63 @@
-# Tecflix — Phase A
+# Tecflix
 
-Monorepo skeleton for the Tecflix video platform. Phase A establishes the C++20
-service boundaries, React frontend, observability configuration, and architectural
-decision records; business persistence and authentication are intentionally
-placeholders.
+Plataforma de videos (CE 2103, Algoritmos y Estructuras de Datos II). Tres servicios en C++20 y un frontend en React,
+desplegados en dos nodos con redundancia (V2).
 
-## Build
+| Servicio | Puerto | Para qué sirve |
+|---|---|---|
+| Users API | 8081 | Registro, login (JWT), perfil y cuota. Persistencia propia: archivo de registros fijos + índice en árbol B |
+| Metadata API | 8082 | Metadatos de los videos (MongoDB): crear, listar con cursor, buscar, editar, visibilidad, borrar |
+| Streaming API | 8083 | Subida por fragmentos, transcodificación con FFmpeg, DASH y miniaturas |
+| Frontend | 5173 | React + TypeScript + Vite |
 
-Install CMake and vcpkg, then configure with the vcpkg toolchain:
+Versiones: `v1.0` (un nodo) y `v2.0` (dos nodos con redundancia, ver `deploy/README.md`).
+
+## Levantar todo (dos nodos en una computadora)
+
+Requisitos: Docker Desktop, Git, Node 22.
 
 ```powershell
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake
-cmake --build build
+git clone -b v2-redundancia https://github.com/gatoquenose/Proyecto-datos-2.git
+cd Proyecto-datos-2
+copy .env.example .env
+docker compose -p nodo-a --env-file deploy/nodo-a.env -f docker-compose.nodo.yml --profile observabilidad --profile arbitro up -d --build
+docker compose -p nodo-b --env-file deploy/nodo-b.env -f docker-compose.nodo.yml up -d --build
+powershell -ExecutionPolicy Bypass -File scripts\mongo-rs-init.ps1
 ```
 
-The C++ services require Boost.Beast and Boost.System. On Windows, install
-vcpkg and set `VCPKG_ROOT` before opening or reloading the CMake project:
+Frontend (usa los puertos del nodo A):
 
 ```powershell
-git clone https://github.com/microsoft/vcpkg.git C:\dev\vcpkg
-Set-Location C:\dev\vcpkg
-.\bootstrap-vcpkg.bat
-[Environment]::SetEnvironmentVariable("VCPKG_ROOT", "C:\dev\vcpkg", "User")
-.\vcpkg.exe install --triplet x64-windows
+cd frontend
+npm ci
+npm run dev
 ```
 
-Restart CLion after setting `VCPKG_ROOT`, then select the
-`windows-debug` CMake preset. If vcpkg is installed elsewhere, replace
-`C:\dev\vcpkg` in the commands and in `CMakePresets.json`.
+Abrir `http://localhost:5173`. Prueba de punta a punta de la API:
+`scripts\smoke-test.ps1` (ver `scripts/README.md`).
 
-If CLion uses a manually created CMake profile instead of the preset, add this
-exact option under **CMake options**:
+Puertos del nodo B: 9081 / 9082 / 9083. Más detalle (dos computadoras, MongoDB, árbitro) en `deploy/README.md`.
 
-```text
--DCMAKE_TOOLCHAIN_FILE=C:\dev\vcpkg\scripts\buildsystems\vcpkg.cmake
--DVCPKG_TARGET_TRIPLET=x64-windows
-```
+## Redundancia (SPOF)
 
-Boost cannot be discovered until that toolchain has been used at configure
-time. Changing the option requires deleting the CMake build directory or
-selecting **Reset Cache and Reload Project**.
+- Metadata: activo-activo. Users: activo-pasivo. Streaming: lectura en ambos nodos, escritura en el primario con respaldo.
+- Los datos de Users y los archivos de video listos se copian al otro nodo.
+- Si un nodo cae, el otro sigue atendiendo: ver `docs/pruebas-failover-privacidad.md`.
+- Límites conocidos: `docs/limitaciones.md`.
 
-Run a service and check `http://localhost:8080/health` or `/ready`.
+## Pruebas
 
-## Layout
+| Qué | Cómo |
+|---|---|
+| Users, Metadata y Streaming (C++, GoogleTest) | CI en GitHub Actions: `users-ci`, `metadata-ci`, `streaming-ci` (cobertura mínima 90 % sobre los módulos probados) |
+| Frontend (unitarias) | `cd frontend; npx vitest run --coverage` |
+| Frontend (extremo a extremo) | `cd frontend; npx playwright install chromium; npx playwright test` (usa un backend simulado) |
+| Carga (k6 en Docker) | `loadtest\run.ps1`, resultados en `docs/pruebas-de-carga.md` |
 
-- `services/common`: shared HTTP bootstrap and health responses.
-- `services/*-api`: independently deployable C++20 service targets.
-- `frontend`: React + TypeScript + Vite shell.
-- `docs`: architecture, decisions, data structures, streaming, and operations.
-- `observability`: OpenTelemetry, Prometheus, and Grafana placeholders.
+## Estructura
 
-The prototype files `PáginaInicio.cpp` and `PáginaInicio.h` were discarded as
-part of Phase A; they are not part of the production skeleton.
+- `services/users-api`, `services/metadata-api`, `services/streaming-api`: los tres servicios. `services/common`: JWT, HTTP y telemetría compartidos.
+- `frontend`: aplicación web. `deploy`: nodos y nginx. `scripts`: utilidades PowerShell. `loadtest`: pruebas de carga.
+- `observability`: OpenTelemetry, Prometheus y Grafana (dashboard de métricas).
+- `docs`: arquitectura, decisiones, formatos de datos, streaming, observabilidad, OpenAPI.
+- `SPEC.md`: enunciado del proyecto.
