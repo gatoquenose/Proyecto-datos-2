@@ -71,6 +71,8 @@ if(NOT TARGET tecflix_telemetry)
     add_subdirectory(services/common/telemetry)
 endif()
 
+# Cola de conexiones pendientes del servidor (por defecto cpp-httplib usa 5).
+target_compile_definitions(streaming-api PRIVATE CPPHTTPLIB_LISTEN_BACKLOG=512)
 target_link_libraries(streaming-api PRIVATE
     tecflix_auth
     httplib::httplib

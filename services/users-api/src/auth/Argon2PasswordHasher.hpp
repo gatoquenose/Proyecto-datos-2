@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
+#include <semaphore>
 
 #include "domain/IPasswordHasher.hpp"
 
@@ -28,6 +30,9 @@ public:
 
 private:
     Argon2Params params_;
+    // Cada hash usa memLimitBytes de memoria: se limita cuantos se calculan a la vez (USERS_HASH_CONCURRENCY,
+    // por defecto el numero de nucleos, entre 2 y 8) para que una avalancha de inicios de sesion no agote la RAM.
+    std::shared_ptr<std::counting_semaphore<256>> slots_;
 };
 
 }  // namespace tecflix::users

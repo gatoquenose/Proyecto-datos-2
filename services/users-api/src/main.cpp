@@ -194,6 +194,16 @@ int main(int argc, char** argv) {
         const auto gauges = registerGauges(meter, config.dataDirectory, repository, activity);
 
         httplib::Server server;
+        // Por defecto cpp-httplib usa pocos hilos y cada conexion keep-alive ocupa uno aunque este inactiva:
+        // con muchos clientes las peticiones nuevas esperaban hasta que otra conexion se cerraba.
+        {
+            long threads = 64;
+            if (const char* value = std::getenv("USERS_THREADS"); value != nullptr && *value != '\0') {
+                const long parsed = std::strtol(value, nullptr, 10);
+                if (parsed >= 2 && parsed <= 1024) threads = parsed;
+            }
+            server.new_task_queue = [threads] { return new httplib::ThreadPool(static_cast<std::size_t>(threads)); };
+        }
         configureServer(server, traceIds);
         const char* originEnv = std::getenv("FRONTEND_ORIGIN");
         const std::string frontendOrigin = (originEnv && *originEnv) ? originEnv : "http://localhost:5173";

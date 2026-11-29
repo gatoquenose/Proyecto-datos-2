@@ -69,6 +69,8 @@ add_library(users_core STATIC
     src/replication/ReplicationSuppression.cpp
 )
 target_include_directories(users_core PUBLIC src)
+# Cola de conexiones pendientes del servidor (por defecto cpp-httplib usa 5).
+target_compile_definitions(users_core PUBLIC CPPHTTPLIB_LISTEN_BACKLOG=512)
 target_link_libraries(users_core PUBLIC httplib::httplib nlohmann_json::nlohmann_json tecflix_auth tecflix_telemetry unofficial-sodium::sodium)
 target_compile_options(users_core PRIVATE ${TECFLIX_WARNINGS})
 

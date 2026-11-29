@@ -1081,6 +1081,16 @@ int main() {
         gauges.addInteger("streaming_transcode_queue_size", "Trabajos pendientes", "{job}",
                           [&app] { return app.transcodeQueueSize(); });
         httplib::Server server;
+        // Cada conexion keep-alive ocupa un hilo aunque este inactiva: con el pool por defecto (pocos hilos)
+        // las peticiones nuevas esperaban a que otra conexion se cerrara.
+        {
+            long threads = 64;
+            if (const char* value = std::getenv("STREAMING_THREADS"); value != nullptr && *value != '\0') {
+                const long parsed = std::strtol(value, nullptr, 10);
+                if (parsed >= 2 && parsed <= 1024) threads = parsed;
+            }
+            server.new_task_queue = [threads] { return new httplib::ThreadPool(static_cast<std::size_t>(threads)); };
+        }
         server.set_payload_max_length(kMaxBodyBytes);
         app.configure(server, httpMetrics);
         const int port = std::stoi(envOr("STREAMING_API_PORT", "8083"));
