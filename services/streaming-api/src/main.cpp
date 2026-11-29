@@ -321,6 +321,9 @@ private:
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Counter<std::uint64_t>> segmentsServed_;
     opentelemetry::nostd::unique_ptr<opentelemetry::metrics::Histogram<double>> transcodeDuration_;
     bool toolsAvailable_ = false;
+    std::mutex accessMutex_;
+    std::map<std::string, std::chrono::steady_clock::time_point> accessUntil_;
+    std::chrono::seconds accessCacheTtl_{std::stoi(envOr("STREAMING_ACCESS_CACHE_SECONDS", "10"))};
     std::condition_variable cv_;
     std::deque<std::string> jobs_;
     std::deque<std::string> deletionJobs_;
@@ -587,6 +590,7 @@ private:
         if (!serviceAuthorized(req, res)) return;
         const auto videoId = req.matches[1].str();
         if (!uuid(videoId)) { fail(res, 400, "VALIDATION_ERROR", "videoId invalido"); return; }
+        forgetAccess();
         try {
             std::vector<std::string> ids;
             {
@@ -604,6 +608,25 @@ private:
             fail(res, 500, "INTERNAL_ERROR", "No se pudo borrar la copia"); return;
         }
         res.status = 204;
+    }
+
+    bool accessRemembered(const std::string& key) {
+        if (accessCacheTtl_.count() <= 0) return false;
+        std::lock_guard lock(accessMutex_);
+        const auto it = accessUntil_.find(key);
+        if (it == accessUntil_.end()) return false;
+        if (it->second <= std::chrono::steady_clock::now()) { accessUntil_.erase(it); return false; }
+        return true;
+    }
+    void rememberAccess(const std::string& key) {
+        if (accessCacheTtl_.count() <= 0) return;
+        std::lock_guard lock(accessMutex_);
+        if (accessUntil_.size() >= 10000) accessUntil_.clear();  // tope de memoria
+        accessUntil_[key] = std::chrono::steady_clock::now() + accessCacheTtl_;
+    }
+    void forgetAccess() {
+        std::lock_guard lock(accessMutex_);
+        accessUntil_.clear();
     }
 
     void media(const httplib::Request& req, httplib::Response& res, const std::string& filename) {
@@ -624,16 +647,22 @@ private:
         if (id.empty()) { fail(res, 404, "NOT_FOUND", "Video aun no reproducible"); return; }
         // Metadata aplica las reglas de visibilidad. Una respuesta 200 solo es suficiente
         // si pertenece al usuario o si la visibilidad es public.
-        httplib::Client client(metadataHost_, metadataPort_);
-        client.set_connection_timeout(3); client.set_read_timeout(5);
-        const httplib::Headers h{{"Authorization", req.get_header_value("Authorization")}};
-        auto result = client.Get("/api/v1/videos/" + vid, h);
-        if (!result) { fail(res, 502, "DEPENDENCY_ERROR", "Metadata no responde"); return; }
-        if (result->status != 200) { fail(res, 404, "NOT_FOUND", "Video no accesible"); return; }
-        Json item = Json::parse(result->body, nullptr, false);
-        if (!item.is_object() || (item.value("ownerId", "") != claims->subject &&
-                                  item.value("visibility", "") != "public")) {
-            fail(res, 403, "FORBIDDEN", "Video privado"); return;
+        // Para no consultar a Metadata en cada segmento, el permiso ya comprobado se recuerda unos segundos
+        // (STREAMING_ACCESS_CACHE_SECONDS, 0 = apagado). Un cambio de visibilidad tarda ese tiempo en notarse.
+        const std::string accessKey = vid + ':' + claims->subject;
+        if (!accessRemembered(accessKey)) {
+            httplib::Client client(metadataHost_, metadataPort_);
+            client.set_connection_timeout(3); client.set_read_timeout(5);
+            const httplib::Headers h{{"Authorization", req.get_header_value("Authorization")}};
+            auto result = client.Get("/api/v1/videos/" + vid, h);
+            if (!result) { fail(res, 502, "DEPENDENCY_ERROR", "Metadata no responde"); return; }
+            if (result->status != 200) { fail(res, 404, "NOT_FOUND", "Video no accesible"); return; }
+            Json item = Json::parse(result->body, nullptr, false);
+            if (!item.is_object() || (item.value("ownerId", "") != claims->subject &&
+                                      item.value("visibility", "") != "public")) {
+                fail(res, 403, "FORBIDDEN", "Video privado"); return;
+            }
+            rememberAccess(accessKey);
         }
         const bool manifest = filename == "manifest.mpd";
         const bool thumbnail = filename == "thumbnail.jpg";
@@ -966,6 +995,7 @@ private:
                 for (const auto& [uploadId, u] : uploads_)
                     if (u.videoId == videoId) ids.push_back(uploadId);
             }
+            forgetAccess();
             for (const auto& id : ids) {
                 // Si Windows no permite eliminar algun archivo, la excepcion
                 // impide notificar la liberacion de cuota; permite reintento.
