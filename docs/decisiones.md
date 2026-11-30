@@ -61,3 +61,24 @@
 - **Métricas de Streaming:** `streaming_bytes_served_total` (tamaño del archivo servido, también en peticiones con `Range`, así que
   puede sobrecontar) y `streaming_segments_served_total` (solo segmentos `.m4s`).
 - **Barra de cuota:** muestra MB por debajo de 1 GB y el porcentaje con dos decimales.
+
+## Decisiones de V2.0 (redundancia y SPOF)
+
+- **Dos nodos completos:** cada nodo corre Users, Metadata, Streaming, MongoDB y su propio nginx. No hay IP virtual compartida; el cliente conoce las dos direcciones.
+  Motivo: sin hardware ni nube de por medio, es la forma más simple de eliminar el punto único de falla de cada servicio.
+- **Modelo por servicio:** Metadata activo-activo (no guarda estado, solo usa MongoDB); Users activo-pasivo (su archivo propio no admite dos escritores);
+  Streaming con lectura en ambos nodos y escritura en el primario con respaldo.
+- **Replicación de Users:** cada cambio (usuarios y reservas de cuota) se envía al otro nodo por endpoints internos con `SERVICE_TOKEN`. Es de mejor esfuerzo:
+  si el otro nodo está caído se omite, y al volver se pone al día con una copia completa antes de atender. Los usuarios borrados mientras estuvo caído no se borran en él.
+- **Replicación de Streaming:** cuando un video queda `ready` se copian `dash/` y la miniatura. La sesión (JSON) va al final para que el otro nodo solo lo marque
+  reproducible con todos los archivos. El original no se copia porque no se reproduce.
+- **MongoDB:** réplica `rs0` con un miembro por nodo y un árbitro. Con dos miembros, si cae uno el otro pierde la mayoría; el árbitro aporta el tercer voto.
+  Las escrituras usan `w:1` (un árbitro no confirma escrituras); se acepta el riesgo de perder la escritura más reciente si cae el primario antes de replicar.
+- **Optimizaciones medidas con k6** (`docs/pruebas-de-carga.md`): conexiones persistentes de nginx hacia los servicios, resolución del nodo par solo por IPv4, hilos y cola
+  de conexiones configurables en Users y Streaming, `mongocxx::pool` en Metadata, límite de hashes Argon2id simultáneos y memoria de 10 s del permiso de reproducción.
+- **Permiso de reproducción en memoria:** Streaming recuerda 10 s si un usuario puede ver un video. A cambio, un video que pasa a privado puede verse hasta 10 s más.
+  Se acepta para no consultar a Metadata en cada segmento.
+- **CI con cobertura mínima de 90 %:** se mide sobre los módulos con lógica probable en una prueba unitaria (Users completo, validación de Metadata, replicación y
+  transcodificación de Streaming). `main.cpp` y las rutas que dependen de MongoDB no se cubren: probarlas exigiría una base de datos real en el CI.
+- **Playwright contra un backend simulado (MSW):** las pruebas de extremo a extremo no necesitan levantar los nodos y corren en el CI del frontend.
+- **Limitaciones aceptadas de V2:** ver `docs/limitaciones.md`.
